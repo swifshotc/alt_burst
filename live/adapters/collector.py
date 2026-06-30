@@ -14,6 +14,7 @@ import requests
 import pandas as pd
 
 LOCAL = os.path.join(os.path.dirname(__file__), "..", "..", "data", "klines_1h")
+UNIVERSE_FILE = os.path.join(os.path.dirname(__file__), "..", "universe.txt")
 BYBIT = "https://api.bybit.com"
 BINANCE = "https://fapi.binance.com"
 HOUR_MS = 3_600_000
@@ -130,14 +131,22 @@ def update_symbol(canon) -> int:
 
 
 def universe():
+    """Full symbol universe. Sourced from the committed universe.txt (the only
+    record of the 96 HL∩Lighter names), plus any klines already on disk, plus the
+    Lighter-only list. This lets a fresh checkout with an empty data/ rebuild the
+    complete 114-symbol universe (incl. the BTC clock symbol) from scratch."""
     from live.config import LIGHTER_ONLY_CRYPTO
-    base = set()
+    base = set(LIGHTER_ONLY_CRYPTO)
+    if os.path.isfile(UNIVERSE_FILE):
+        with open(UNIVERSE_FILE) as f:
+            base |= {ln.strip() for ln in f if ln.strip()}
     if os.path.isdir(LOCAL):
         base |= {f[:-7] for f in os.listdir(LOCAL) if f.endswith(".pkl.gz")}
-    return sorted(base | set(LIGHTER_ONLY_CRYPTO))
+    return sorted(base)
 
 
 def run(syms=None):
+    os.makedirs(LOCAL, exist_ok=True)   # auto-create data/klines_1h if missing
     syms = syms or universe()
     tot = 0
     for i, c in enumerate(syms):

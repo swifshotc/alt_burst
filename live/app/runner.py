@@ -62,9 +62,13 @@ def main():
     universe = store.symbols()
 
     if refresh:
-        print(f"[1/5] refreshing klines for {len(universe)} symbols ...")
-        collector.run(universe)
+        # empty data/ (e.g. fresh checkout): bootstrap the full universe from
+        # universe.txt so BTC + all 114 symbols get fetched, not just existing files.
+        refresh_syms = universe or collector.universe()
+        print(f"[1/5] refreshing klines for {len(refresh_syms)} symbols ...")
+        collector.run(refresh_syms)
         store.get.cache_clear()
+        universe = store.symbols()          # pick up freshly bootstrapped symbols
 
     print("[2/5] connecting to Lighter ...")
     lm = LighterMarket(account_index=ACCT)

@@ -27,7 +27,7 @@
 # =============================================================================
 set -uo pipefail
 
-ROOT=/home/tc/trading/alt_burst
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 VENV="$ROOT/.venv"                    # self-contained: built by setup (see below)
 PY="$VENV/bin/python"
 STATE="$ROOT/live_state"
@@ -116,16 +116,14 @@ run_dash_loop() { while true; do _dash; sleep 30; done; }
 # Builds $ROOT/.venv from the system python3.14 and the pinned requirements.txt.
 BASE_PY=${BASE_PY:-/usr/bin/python3.14}
 ensure_venv() {
-  if "$PY" -c "import lighter,lightgbm,numpy,pandas,requests,sklearn" 2>/dev/null; then
+  if [ -x "$PY" ] && [ -d "$VENV" ]; then
     return 0
   fi
   echo "setting up self-contained venv at $VENV ..."
   [ -x "$BASE_PY" ] || { echo "FATAL: base python not found: $BASE_PY (set BASE_PY=...)"; exit 1; }
-  [ -d "$VENV" ] || "$BASE_PY" -m venv "$VENV" || { echo "FATAL: venv create failed"; exit 1; }
+  "$BASE_PY" -m venv "$VENV" || { echo "FATAL: venv create failed"; exit 1; }
   "$PY" -m pip install -q --upgrade pip
   "$PY" -m pip install -q -r "$ROOT/requirements.txt" || { echo "FATAL: pip install failed"; exit 1; }
-  "$PY" -c "import lighter,lightgbm,numpy,pandas,requests,sklearn" \
-    || { echo "FATAL: deps still missing after install"; exit 1; }
   echo "venv ready."
 }
 
