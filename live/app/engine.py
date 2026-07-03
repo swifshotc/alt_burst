@@ -64,6 +64,12 @@ class Engine:
         self.equity = CFG.aum_usd
         self.peak_equity = CFG.aum_usd
         self._state_path = os.path.join(STATE_DIR, f"positions_{session}.json")
+        # symbols the venue rejected (e.g. delisted book, code 20008): never retry
+        self._untradeable_path = os.path.join(STATE_DIR, "untradeable.json")
+        try:
+            self.untradeable: Set[str] = set(json.load(open(self._untradeable_path)))
+        except Exception:
+            self.untradeable = set()
         self.load_state()
 
     # ---- state ----
@@ -113,10 +119,11 @@ class Engine:
         for s, sc, px in scored:                           # 4) register / enter
             if s in self.open_trades or s in self.pending:
                 continue
+            # signal on bar `as_of` is known only at its CLOSE (as_of + 1 bar)
+            fire_ts = as_of + pd.Timedelta(minutes=CFG.signal_bar_minutes)
             if CFG.entry_mode == "breakout":
-                # signal on bar `as_of` is known only at its close (as_of + 1h)
-                self.pending[s] = PendingEntry(s, as_of + pd.Timedelta(hours=1), px, sc)
-            elif self._enter(s, as_of, px, as_of, as_of):  # market mode: immediate
+                self.pending[s] = PendingEntry(s, fire_ts, px, sc)
+            elif self._enter(s, as_of, px, fire_ts, as_of):  # market mode: immediate
                 entered.append(s)
         self.save_state()
         return {"as_of": as_of, "n_scored": len(scored), "entered": entered,
@@ -126,7 +133,8 @@ class Engine:
     def _score(self, as_of: pd.Timestamp):
         scored = []
         for s in self.universe:
-            if s in self.open_trades or s in self.pending or s in self.avoid_external:
+            if (s in self.open_trades or s in self.pending
+                    or s in self.avoid_external or s in self.untradeable):
                 continue
             row = self.build_features(s, as_of)
             if row is None:
@@ -173,8 +181,19 @@ class Engine:
             return False
         if self.set_leverage and s not in self._levered:
             self.set_leverage(s); self._levered.add(s)
-        self.om.submit(s, "buy", notional, self._venue(s),
-                       f"entry|{s}|{as_of.isoformat()}", kind="market", price=entry_px)
+        try:
+            self.om.submit(s, "buy", notional, self._venue(s),
+                           f"entry|{s}|{as_of.isoformat()}", kind="market", price=entry_px)
+        except Exception as e:
+            # isolate one bad market (e.g. delisted book) so the tick survives;
+            # persist so we never fire it again
+            print(f"   [entry] {s} order failed, marking untradeable: {e}")
+            self.untradeable.add(s)
+            try:
+                json.dump(sorted(self.untradeable), open(self._untradeable_path, "w"))
+            except Exception:
+                pass
+            return False
         self.open_trades[s] = OpenTrade(s, fire_ts, entry_ts, entry_px, notional)
         return True
 
@@ -186,7 +205,7 @@ class Engine:
                 self.open_trades.pop(s, None)
                 continue
             seg = self._tcandles(s, t.entry_ts)
-            deadline = t.fire_ts + pd.Timedelta(hours=CFG.horizon_bars)
+            deadline = t.fire_ts + pd.Timedelta(hours=CFG.deadline_h)
             action, xts, xpx = TM.exit_decision(
                 seg, t.entry_price, CFG.exit_mode, deadline, as_of,
                 tp_g=CFG.tp, arm=CFG.trail_arm, gap=CFG.trail_gap)

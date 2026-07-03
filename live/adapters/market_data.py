@@ -47,11 +47,15 @@ class MarketData:
         return float(df["close"].iloc[-1]) if df is not None and len(df) else None
 
     def timing_candles(self, symbol: str, since_ts) -> Optional[pd.DataFrame]:
-        """CLOSED 15m bars (Bybit primary, Binance fallback) from `since_ts`, for
-        intra-hour breakout/trailing decisions — the SAME data source & timeframe
-        the causal backtest (timing_bt.py) uses, so live == backtest."""
+        """CLOSED 15m bars from `since_ts` for entry/exit decisions — the SAME
+        source & timeframe as the causal backtest (timing_bt.py). Served from the
+        local 15m signal store (refreshed every tick); API fetch as fallback."""
+        since = pd.Timestamp(since_ts)
+        df = self.store.get(symbol)
+        if df is not None and len(df) and df.index[0] <= since:
+            return df[df.index >= since]
         from live.adapters import collector
-        start_ms = int(pd.Timestamp(since_ts).timestamp() * 1000)
+        start_ms = int(since.timestamp() * 1000)
         try:
             return collector.fetch_klines_tf(symbol, start_ms, "15m")
         except Exception:

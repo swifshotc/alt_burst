@@ -25,7 +25,7 @@ A = sys.argv + [""] * 4
 AUM = float(A[1] or 250000)
 ENTRY = A[2] or "market"
 EXIT = A[3] or "tp20"
-H = int(os.environ.get("H", 48)); TOPQ = 0.99
+H = int(os.environ.get("H", 48)); TOPQ = float(os.environ.get("TOPQ", 0.99))
 W_MAX = float(os.environ.get("W_MAX", 0.06)); MAX_GROSS = float(os.environ.get("MAX_GROSS", 0.6))
 GRAD_CAP = float(os.environ.get("GRAD_CAP", 0.15))
 FEE = float(os.environ.get("FEE", 0.0003)); IMPACT = 0.10
@@ -34,16 +34,36 @@ if GROSS:
     FEE = 0.0
 BO_C = float(os.environ.get("BO_C", 0.01)); BO_W = int(os.environ.get("BO_W", 3))
 TP_G = float(os.environ.get("TP_G", 0.20))       # generic TP level for exit="tp"
+DEADLINE_H = int(os.environ.get("DEADLINE_H", H))  # hold deadline (default = signal H)
+SIG_TF = os.environ.get("SIG_TF", "1h")            # signal panel timeframe
+BAR_MIN = int(os.environ.get("BAR_MIN", 60))       # signal bar length (minutes)
 TRAIL_ARM = float(os.environ.get("TRAIL_ARM", 0.20))
 TRAIL_GAP = float(os.environ.get("TRAIL_GAP", 0.05))
 TF = "15m"
 DATA = os.path.join(os.path.dirname(__file__), "..", "data")
 adv = pd.read_pickle(os.path.join(DATA, "adv.pkl.gz")).set_index("sym")["adv_hr"]
 
-p = pd.read_pickle(os.path.join(DATA, f"panel_1h_H{H}.pkl.gz")).sort_values("ts").reset_index(drop=True)
-p["pred"] = np.load(os.path.join(DATA, f"oof_pars_1h_H{H}.npy"))
+p = pd.read_pickle(os.path.join(DATA, f"panel_{SIG_TF}_H{H}.pkl.gz")).sort_values("ts").reset_index(drop=True)
+p["pred"] = np.load(os.path.join(DATA, f"oof_pars_{SIG_TF}_H{H}.npy"))
 p = p[np.isfinite(p["pred"])]
-sig = p[p["pred"] >= p["pred"].quantile(TOPQ)][["ts", "sym"]].copy().sort_values("ts")
+sig = p[p["pred"] >= p["pred"].quantile(TOPQ)][["ts", "sym", "mom_24"]].copy()
+RET24_MAX = os.environ.get("RET24_MAX")
+if RET24_MAX:
+    sig = sig[sig["mom_24"] <= float(RET24_MAX)]
+SIG_EXCLUDE = os.environ.get("SIG_EXCLUDE")
+if SIG_EXCLUDE:
+    ex = pd.read_pickle(SIG_EXCLUDE)
+    ex["_x"] = 1
+    sig = sig.merge(ex[["sym", "ts", "_x"]], on=["sym", "ts"], how="left")
+    sig = sig[sig["_x"].isna()].drop(columns="_x")
+UNION_H = os.environ.get("UNION_H")
+if UNION_H:
+    p2 = pd.read_pickle(os.path.join(DATA, f"panel_1h_H{UNION_H}.pkl.gz")).sort_values("ts").reset_index(drop=True)
+    p2["pred"] = np.load(os.path.join(DATA, f"oof_pars_1h_H{UNION_H}.npy"))
+    p2 = p2[np.isfinite(p2["pred"])]
+    s2 = p2[p2["pred"] >= p2["pred"].quantile(TOPQ)][["ts", "sym"]]
+    sig = pd.concat([sig, s2]).drop_duplicates(["ts", "sym"])
+sig = sig.sort_values("ts")
 
 def cost_oneside(advv):
     if GROSS:
@@ -74,12 +94,12 @@ def lifecycle(sym, t):
     # CAUSAL: the signal on hourly bar t is only known at its CLOSE (t+1h). Entry
     # reference = that close; breakout window opens AFTER it. (No look-ahead into
     # the firing bar's own intra-hour 15m candles.)
-    t_close = t + pd.Timedelta(hours=1)
+    t_close = t + pd.Timedelta(minutes=BAR_MIN)
     fwd = d[d.index >= t_close]
     if len(fwd) < 2:
         return None
     p0 = float(fwd["open"].iloc[0])             # 15m open at t_close == hourly close at t
-    dead = t_close + pd.Timedelta(hours=H)
+    dead = t_close + pd.Timedelta(hours=DEADLINE_H)
     # ENTRY
     if ENTRY == "bo":
         win = fwd[(fwd.index > t_close) & (fwd.index <= t_close + pd.Timedelta(hours=BO_W))]
@@ -139,7 +159,7 @@ for s, g in sig.groupby("sym"):
 # hourly portfolio loop with graduated DD-throttle + true bar-level MTM
 # restrict timeline to where trades actually exist (15m era) for fair annualization
 t0 = min(trades.keys()); t1 = max(tr["exit_ts"] for v in trades.values() for tr in v) + pd.Timedelta(hours=2)
-timeline = pd.date_range(t0, t1, freq="1h")
+timeline = pd.date_range(t0, t1, freq=f"{min(BAR_MIN, 60)}min")
 eq = cash = peak = 1.0
 open_pos = []; open_syms = set()
 ec = np.empty(len(timeline)); ddc = np.empty(len(timeline))
@@ -166,6 +186,11 @@ for bi, t in enumerate(timeline):
             continue
         px = PX1.get(s)
         mark0 = px[2][px[1][t]] if (px and t in px[1]) else None
+        if mark0 is None and BAR_MIN < 60:      # sub-hourly signal ts: use 15m close at t
+            d15 = B15.get(s)
+            if d15 is not None:
+                m = d15["close"].asof(t - pd.Timedelta(minutes=1))  # last CLOSED 15m bar at t
+                mark0 = float(m) if np.isfinite(m) else None
         if mark0 is None:
             continue
         w = W_MAX * (max(0.0, 1 - dd / GRAD_CAP) if GRAD_CAP > 0 else 1.0)

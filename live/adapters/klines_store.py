@@ -7,12 +7,15 @@ import os
 import functools
 import pandas as pd
 
-LOCAL = os.path.join(os.path.dirname(__file__), "..", "..", "data", "klines_1h")
+DATA = os.path.join(os.path.dirname(__file__), "..", "..", "data")
+LOCAL = os.path.join(DATA, "klines_1h")
 
 
 class KlinesStore:
-    def __init__(self, dirs=None):
-        self.dirs = dirs or [LOCAL]
+    def __init__(self, dirs=None, tf=None):
+        if dirs is None:
+            dirs = [os.path.join(DATA, f"klines_live_{tf}")] if tf else [LOCAL]
+        self.dirs = dirs
 
     def _path(self, sym):
         for d in self.dirs:

@@ -160,6 +160,53 @@ def run(syms=None):
     print(f"collector done: {len(syms)} symbols, {tot} new bars")
 
 
+# ---- generic finer-TF store (15m signal base) ----
+TF_BOOT_DAYS = {"15m": 45, "5m": 20, "1h": None}   # feature windows need ~336 bars
+
+
+def _tf_dir(tf):
+    # 'klines_live_' prefix: must NOT shadow research data/klines_{tf} (dutil reads
+    # local-first and would silently see this 45-day store instead of full history)
+    return os.path.join(os.path.dirname(__file__), "..", "..", "data", f"klines_live_{tf}")
+
+
+def update_symbol_tf(canon, tf) -> int:
+    """Incrementally update one symbol's {tf} klines to the latest CLOSED bar."""
+    byiv, bniv, step = _TF[tf]
+    d = _tf_dir(tf)
+    os.makedirs(d, exist_ok=True)
+    p = os.path.join(d, f"{canon}.pkl.gz")
+    df = pd.read_pickle(p) if os.path.exists(p) else None
+    boot_days = TF_BOOT_DAYS.get(tf) or 45
+    floor = int((pd.Timestamp.utcnow() - pd.Timedelta(days=boot_days)).timestamp() * 1000)
+    start = (int(df["open_time"].max()) + step) if df is not None and len(df) else floor
+    sym = f"{canon}USDT"
+    new = bybit_klines(sym, start, interval=byiv, step_ms=step)
+    if new is None or len(new) == 0:
+        new = binance_klines(sym, start, interval=bniv, step_ms=step)
+    if new is None or len(new) == 0:
+        return 0
+    merged = (pd.concat([df, new]) if df is not None else new) \
+        .drop_duplicates("open_time").sort_values("open_time").reset_index(drop=True)
+    cutoff = (int(time.time() * 1000) // step) * step      # drop forming bar
+    merged = merged[merged["open_time"] < cutoff]
+    merged = merged.tail(8000).reset_index(drop=True)      # cap store size
+    merged.to_pickle(p)
+    return int((new["open_time"] < cutoff).sum())
+
+
+def run_tf(syms=None, tf="15m"):
+    syms = syms or universe()
+    tot = 0
+    for c in syms:
+        try:
+            n = update_symbol_tf(c, tf)
+            tot += n
+        except Exception as e:
+            print(f"  {c:12s} ERR {e}")
+    print(f"collector[{tf}] done: {len(syms)} symbols, {tot} new bars")
+
+
 if __name__ == "__main__":
     import sys
     run(sys.argv[1:] or None)

@@ -58,15 +58,15 @@ class LiveOps:
 
 def main():
     refresh = "--no-refresh" not in sys.argv
-    store = KlinesStore()
+    store = KlinesStore(tf=CFG.tf)          # 15m signal store (data/klines_15m)
     universe = store.symbols()
 
     if refresh:
         # empty data/ (e.g. fresh checkout): bootstrap the full universe from
         # universe.txt so BTC + all 114 symbols get fetched, not just existing files.
         refresh_syms = universe or collector.universe()
-        print(f"[1/5] refreshing klines for {len(refresh_syms)} symbols ...")
-        collector.run(refresh_syms)
+        print(f"[1/5] refreshing {CFG.tf} klines for {len(refresh_syms)} symbols ...")
+        collector.run_tf(refresh_syms, CFG.tf)
         store.get.cache_clear()
         universe = store.symbols()          # pick up freshly bootstrapped symbols
 

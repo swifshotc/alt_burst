@@ -15,7 +15,7 @@ DATA = os.path.join(os.path.dirname(__file__), "..", "data")
 
 
 def main():
-    panel = pd.read_pickle(os.path.join(DATA, f"panel_1h_H{CFG.horizon_bars}.pkl.gz"))
+    panel = pd.read_pickle(os.path.join(DATA, f"panel_{CFG.tf}_H{CFG.horizon_bars}.pkl.gz"))
     X = panel[FEATURES].values.astype(np.float32)
     y = panel["y"].values
     ok = np.isfinite(X).all(1) & np.isfinite(y)

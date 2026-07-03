@@ -16,21 +16,24 @@ LIGHTER_ONLY_CRYPTO = [
 
 @dataclass(frozen=True)
 class StrategyConfig:
-    tf: str = "1h"
-    horizon_bars: int = 48              # +20% within 48h
+    # ---- 15m-BASE SIGNAL (research 2026-07-03, docs/research_20260703_summary.md) ----
+    # Signal model runs on 15m bars, target +20%/96 bars (=24h). Integrated causal
+    # BT (timing_bt SIG_TF=15m): market entry + TP20 + 48h time-stop = Calmar 7.91
+    # zero-cost; 15m/30m base beats 1h across BOTH cost scenarios (sweet spot 15m,
+    # 5m degrades). RET filter NOT used (harmful at fine TF). deadline_h (hours)
+    # is decoupled from the model target horizon_bars (signal bars).
+    tf: str = "15m"
+    signal_bar_minutes: int = 15        # signal bar length (signal known at bar CLOSE)
+    horizon_bars: int = 96              # model target: +20% within 96 x 15m = 24h
+    deadline_h: int = 48                # time-stop hours after fire (backtest DL48)
     tp: float = 0.20                    # take-profit target
     use_stop_loss: bool = False         # verified: SL hurts return AND drawdown
-    # ---- entry/exit TIMING (research: docs/timing_findings.md, CAUSAL timing_bt) ----
-    # Decisions use CLOSED 15m Bybit bars via domain/timing.py -> live == backtest.
-    # Causal-gross re-test (slippage-free, fits small Lighter min-lot size): breakout
-    # +1% entry + TP/trail+20% beats market entry (CAGR ~+72% vs +53%, Calmar ~5.3),
-    # all years positive. (The earlier "3x" was a look-ahead artifact, now removed.)
-    entry_mode: str = "breakout"        # "breakout" | "market"
-    breakout_confirm: float = 0.01      # enter once a 15m high >= ref*(1+this)  (+1%)
-    breakout_window_h: int = 3          # confirm window; after it, market fallback
-    exit_mode: str = "trail"            # "trail" | "tp" | "timestop"
-    trail_arm: float = 0.20             # start trailing once +this is reached
-    trail_gap: float = 0.05             # exit when a 15m low is this below the peak
+    entry_mode: str = "market"          # backtest champion: market at signal close
+    breakout_confirm: float = 0.01      # (breakout mode only; unused)
+    breakout_window_h: int = 3
+    exit_mode: str = "tp"               # champion: TP+20% touch + 48h time-stop
+    trail_arm: float = 0.20
+    trail_gap: float = 0.05
     # entry selection
     score_quantile: float = 0.99        # enter top ~1% of trained-score distribution
     # liquidity gate: skip if position notional > maxpart * ADV(hourly quote turnover)

@@ -1,10 +1,8 @@
 #!/usr/bin/env bash
-# Live trading daemon for the alt_burst Lighter burst strategy.
-# Runs the runner every TICK_MINUTES (default 15) so breakout-confirm entries and
-# trailing exits are checked intra-hour against LIVE Lighter prices (engine uses
-# mark_price between closed bars). Klines are refreshed only on the top-of-hour
-# tick (a new 1h bar = a new signal); intra-hour ticks skip refresh to avoid
-# hammering the data APIs and only manage pending/open positions.
+# Live trading daemon for the alt_burst Lighter burst strategy (15m-base model).
+# Runs the runner every TICK_MINUTES (default 15). EVERY tick refreshes the 15m
+# klines store (a new 15m bar = a new signal), scores, enters (market), and
+# manages TP+20% / 48h time-stop exits on closed 15m bars.
 # Stop with: touch live_state/STOP  (or kill the process).
 set -uo pipefail
 cd /home/tc/trading/alt_burst
@@ -25,7 +23,7 @@ export LIVE_SUBMIT=1
 
 INTERVAL_MIN=${TICK_MINUTES:-15}
 STEP=$(( INTERVAL_MIN * 60 ))
-echo "[$(date -u +%FT%TZ)] daemon start pid=$$ (Lighter live, 3x gross, min-lot; every ${INTERVAL_MIN}m, breakout+trail intra-hour)" >> "$LOG"
+echo "[$(date -u +%FT%TZ)] daemon start pid=$$ (Lighter live, 15m-base model, min-lot; every ${INTERVAL_MIN}m, market entry + TP20/48h timestop)" >> "$LOG"
 while true; do
   if [ -f live_state/STOP ]; then
     echo "[$(date -u +%FT%TZ)] STOP file found, exiting" >> "$LOG"; break
@@ -35,9 +33,7 @@ while true; do
   next=$(( (now/STEP + 1)*STEP + 120 ))
   sleep $(( next - now ))
   [ -f live_state/STOP ] && { echo "[$(date -u +%FT%TZ)] STOP" >> "$LOG"; break; }
-  # refresh klines only on the top-of-hour tick (minute < INTERVAL_MIN)
-  minute=$(( 10#$(date -u +%M) ))
-  if [ "$minute" -lt "$INTERVAL_MIN" ]; then REFRESH=""; else REFRESH="--no-refresh"; fi
-  echo "[$(date -u +%FT%TZ)] tick ${REFRESH:-(refresh)} ---" >> "$LOG"
-  python3 live/app/runner.py $REFRESH >> "$LOG" 2>&1
+  # 15m-base signal: refresh the 15m store EVERY tick (new bar = new signal)
+  echo "[$(date -u +%FT%TZ)] tick (refresh) ---" >> "$LOG"
+  python3 live/app/runner.py >> "$LOG" 2>&1
 done
